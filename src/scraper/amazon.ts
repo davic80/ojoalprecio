@@ -165,7 +165,7 @@ function randomDelay(minMs: number, maxMs: number): Promise<void> {
 // parseSpanishPrice) live in ./util for testability. Re-exported here so
 // all existing `from '../scraper/amazon'` imports keep working.
 export { extractAsin, normaliseAmazonUrl, scrapeUrl, affiliateUrl, parseSpanishPrice } from './util';
-import { extractAsin, normaliseAmazonUrl, scrapeUrl, parseSpanishPrice, uiTimeoutScale, browserRecycleAfter, IdleGate } from './util';
+import { extractAsin, normaliseAmazonUrl, scrapeUrl, parseSpanishPrice, uiTimeoutScale, browserRecycleAfter, IdleGate, isBlockPageTitle } from './util';
 
 // Waits of the delivery-location UI flow, multiplied on slow machines (the Raspberry Pi 4 sets it to 2.5):
 // on a cold, busy Pi the popover took longer than 5 s three times in a row and the session started with no postal code.
@@ -518,11 +518,7 @@ export async function scrapeProduct(url: string, timeoutSeconds = 30): Promise<S
 
         let pageTitle = await page.title();
 
-        const isTitleBlock =
-          pageTitle.includes('Robot Check') ||
-          pageTitle.toLowerCase().includes('sorry') ||
-          pageTitle.includes('503') ||
-          pageTitle.includes('CAPTCHA');
+        const isTitleBlock = isBlockPageTitle(pageTitle);
 
         // count() is instant — no wait. All product pages have #dp in static HTML.
         const dpCount = await page.locator('#dp, #dp-container').count();

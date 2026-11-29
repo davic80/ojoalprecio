@@ -26,6 +26,16 @@ export function parseSpanishPrice(raw: string): number {
   return parseFloat(normalised);
 }
 
+/**
+ * True only when the WHOLE title is one of Amazon's block/error pages. Never match a substring: product titles
+ * contain these words ("2503 piezas" has "503", the board game "Sorry!"), and each false positive paused the
+ * executor for 10 minutes. Block pages with any other title are still caught because they have no #dp.
+ */
+export function isBlockPageTitle(title: string): boolean {
+  return /^(robot check|amazon(\.es)? captcha|captcha|sorry! something went wrong!?|503( -)? service unavailable( error)?)$/i
+    .test(title.trim());
+}
+
 /** Extract the 10-char ASIN from any Amazon URL shape, or null if absent. */
 export function extractAsin(url: string): string | null {
   const patterns = [
