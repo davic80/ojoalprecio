@@ -45,6 +45,7 @@ export class WrongLocationError extends Error {
 }
 
 import { extractTwister } from './twister';
+import { setSpanishLocation, saveLocationDiagnostic } from './location';
 
 export interface VariantRef {
   asin: string;
@@ -138,23 +139,6 @@ export function restartBrowser(): void {
   _browser = null; _browserLaunchPromise = null; _storageStatePromise = null; _sessionProfile = null; _browserUses = 0;
   _browserNeedsRecycle = false;
   forceKillChromium();
-}
-
-async function setSpanishLocation(page: Page): Promise<boolean> {
-  try {
-    await page.locator('#sp-cc-rejectall-link, #sp-cc-accept').first().click({ timeout: ui(1500) }).catch(() => {});
-    await page.locator('#nav-global-location-popover-link, #glow-ingress-block').first().click({ timeout: ui(5000) });
-    await page.waitForSelector('#GLUXZipUpdateInput', { timeout: ui(8000) });
-    await page.fill('#GLUXZipUpdateInput', AMAZON_ZIP);
-    await page.locator('#GLUXZipUpdate input, #GLUXZipUpdate').first().click({ timeout: ui(4000) });
-    await randomDelay(2000, 3000);
-    await page.locator('#GLUXConfirmClose, .a-popover-footer .a-button-primary input, [name="glowDoneButton"]').first().click({ timeout: ui(3000) }).catch(() => {});
-    await randomDelay(1000, 1500);
-    return true;
-  } catch (e) {
-    console.warn(`[scraper] no se pudo fijar el código postal ${AMAZON_ZIP}: ${(e as Error).message.slice(0, 80)}`);
-    return false;
-  }
 }
 
 function randomDelay(minMs: number, maxMs: number): Promise<void> {
@@ -378,10 +362,17 @@ function getAmazonStorageState(): Promise<any> {
             await page.goto('https://www.amazon.es', { waitUntil: 'domcontentloaded', timeout: ui(25000) }).catch(() => {});
             await randomDelay(1000, 2000);
           }
-          if (await setSpanishLocation(page)) {
+          let result = await setSpanishLocation(page, { zip: AMAZON_ZIP, ui, pause: randomDelay });
+          if (result.ok) {
             await page.reload({ waitUntil: 'domcontentloaded', timeout: ui(20000) }).catch(() => {});
             const label = ((await page.locator('#glow-ingress-block').first().textContent({ timeout: ui(3000) }).catch(() => '')) ?? '').replace(/\s+/g, ' ');
             verified = label.includes(AMAZON_ZIP);
+            if (!verified) result = { ok: false, step: 'verify', error: `tras recargar, la ubicación es "${label.trim().slice(0, 80)}"` };
+          }
+          if (!result.ok) {
+            console.warn(`[scraper] no se pudo fijar el código postal ${AMAZON_ZIP} (intento ${attempt}, paso ${result.step}): ${result.error.split('\n')[0].slice(0, 120)}`);
+            const saved = await saveLocationDiagnostic(page, { zip: AMAZON_ZIP, attempt, step: result.step, error: result.error });
+            if (saved) console.warn(`[scraper] diagnóstico de ubicación guardado en ${saved}`);
           }
         }
         console.log(`[scraper] ubicación de entrega ${verified ? 'fijada y verificada' : 'NO verificada'} (CP ${AMAZON_ZIP})`);
