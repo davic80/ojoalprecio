@@ -7,7 +7,7 @@ import os from 'os';
 import path from 'path';
 import type { Page } from 'playwright';
 
-export type LocationStep = 'open_menu' | 'wait_input' | 'fill_zip' | 'apply_zip' | 'verify';
+export type LocationStep = 'open_menu' | 'wait_input' | 'fill_zip' | 'apply_zip' | 'verify' | 'amazon_error';
 
 export type LocationResult = { ok: true } | { ok: false; step: LocationStep; error: string };
 
@@ -23,7 +23,14 @@ export async function setSpanishLocation(page: Page, { zip, ui, pause }: Locatio
   let step: LocationStep = 'open_menu';
   try {
     await page.locator('#sp-cc-rejectall-link, #sp-cc-accept').first().click({ timeout: ui(1500) }).catch(() => {});
-    await page.locator('#nav-global-location-popover-link, #glow-ingress-block').first().click({ timeout: ui(5000) });
+    try {
+      // noWaitAfter: the click opens a popover, not a page; waiting for a navigation that never comes timed the click out
+      // (Pi 5, 6 times in 2 days) although the menu was already open.
+      await page.locator('#nav-global-location-popover-link, #glow-ingress-block').first().click({ timeout: ui(5000), noWaitAfter: true });
+    } catch (e) {
+      // Even so, if the postal-code box is there the click worked: carry on instead of retrying the whole thing.
+      if (!(await page.locator('#GLUXZipUpdateInput').count().catch(() => 0))) throw e;
+    }
     step = 'wait_input';
     await page.waitForSelector('#GLUXZipUpdateInput', { timeout: ui(8000) });
     step = 'fill_zip';
@@ -37,6 +44,18 @@ export async function setSpanishLocation(page: Page, { zip, ui, pause }: Locatio
   } catch (e) {
     return { ok: false, step, error: (e as Error).message };
   }
+}
+
+/**
+ * Amazon's "haz clic en el botón de abajo para seguir comprando" interstitial can show on any load of the home page.
+ * Clicks through it; true if it was there. Without this a retry that reloads the home page finds no menu (seen live).
+ */
+export async function passInterstitial(page: Page, pause: LocationOptions['pause']): Promise<boolean> {
+  const body = ((await page.textContent('body').catch(() => '')) ?? '').slice(0, 300);
+  if (!body.includes('botón de abajo')) return false;
+  await page.locator('input[type="submit"], button[type="submit"], a.a-button-text').first().click({ timeout: 3000 }).catch(() => {});
+  await pause(1500, 2500);
+  return true;
 }
 
 /** What was on the page: tells a changed layout, an overlay and a block page apart. */

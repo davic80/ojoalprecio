@@ -45,7 +45,7 @@ export class WrongLocationError extends Error {
 }
 
 import { extractTwister } from './twister';
-import { setSpanishLocation, saveLocationDiagnostic } from './location';
+import { setSpanishLocation, saveLocationDiagnostic, passInterstitial } from './location';
 
 export interface VariantRef {
   asin: string;
@@ -149,7 +149,7 @@ function randomDelay(minMs: number, maxMs: number): Promise<void> {
 // parseSpanishPrice) live in ./util for testability. Re-exported here so
 // all existing `from '../scraper/amazon'` imports keep working.
 export { extractAsin, normaliseAmazonUrl, scrapeUrl, affiliateUrl, parseSpanishPrice } from './util';
-import { extractAsin, normaliseAmazonUrl, scrapeUrl, parseSpanishPrice, uiTimeoutScale, browserRecycleAfter, IdleGate, isBlockPageTitle } from './util';
+import { extractAsin, normaliseAmazonUrl, scrapeUrl, parseSpanishPrice, uiTimeoutScale, browserRecycleAfter, IdleGate, isBlockPageTitle, isAmazonErrorPageTitle, Cooldown } from './util';
 
 // Waits of the delivery-location UI flow, multiplied on slow machines (the Raspberry Pi 4 sets it to 2.5):
 // on a cold, busy Pi the popover took longer than 5 s three times in a row and the session started with no postal code.
@@ -332,7 +332,16 @@ function getBrowser(): Promise<Browser> {
   return _browserLaunchPromise;
 }
 
+/** While Amazon answers its own error page the session cannot be set up: stop knocking for a while instead of retrying per product. */
+const AMAZON_ERROR_COOLDOWN_MS = 3 * 60 * 1000;
+const _amazonError = new Cooldown();
+
 function getAmazonStorageState(): Promise<any> {
+  const resting = _amazonError.remainingMs();
+  if (resting > 0) {
+    throw new WrongLocationError(`Amazon devuelve su página de error («Lo sentimos»); no se toca Amazon durante ${Math.ceil(resting / 1000)} s más`);
+  }
+  if (_amazonError.justEnded()) _storageStatePromise = null;   // the session made during the outage was never verified
   if (!_storageStatePromise) {
     _storageStatePromise = (async () => {
       const browser = await getBrowser();
@@ -349,11 +358,7 @@ function getAmazonStorageState(): Promise<any> {
         await page.goto('https://www.amazon.es', { waitUntil: 'domcontentloaded', timeout: ui(25000) });
         await randomDelay(1000, 2000);
         // Amazon's "haz clic para seguir comprando" interstitial also shows on the home page.
-        const homeBody = ((await page.textContent('body').catch(() => '')) ?? '').slice(0, 300);
-        if (homeBody.includes('botón de abajo')) {
-          await page.locator('input[type="submit"], button[type="submit"], a.a-button-text').first().click({ timeout: 3000 }).catch(() => {});
-          await randomDelay(1500, 2500);
-        }
+        await passInterstitial(page, randomDelay);
         // Setting the postal code through Amazon's UI is occasionally flaky (popover not
         // ready, layout variant): retry, and only trust it once a reload shows our CP.
         let verified = false;
@@ -361,6 +366,16 @@ function getAmazonStorageState(): Promise<any> {
           if (attempt > 1) {
             await page.goto('https://www.amazon.es', { waitUntil: 'domcontentloaded', timeout: ui(25000) }).catch(() => {});
             await randomDelay(1000, 2000);
+            await passInterstitial(page, randomDelay);   // the home page can show it again on every load
+          }
+          const homeTitle = await page.title().catch(() => '');
+          if (isAmazonErrorPageTitle(homeTitle)) {
+            // Amazon's own error page has no menu to click: retrying only wastes ~15 s per attempt and keeps knocking.
+            console.warn(`[scraper] Amazon devuelve su página de error («${homeTitle.trim()}») al fijar el código postal; se deja de insistir ${AMAZON_ERROR_COOLDOWN_MS / 60_000} min`);
+            _amazonError.start(AMAZON_ERROR_COOLDOWN_MS);
+            const saved = await saveLocationDiagnostic(page, { zip: AMAZON_ZIP, attempt, step: 'amazon_error', error: `título de la página: "${homeTitle.trim()}"` });
+            if (saved) console.warn(`[scraper] diagnóstico de ubicación guardado en ${saved}`);
+            break;
           }
           let result = await setSpanishLocation(page, { zip: AMAZON_ZIP, ui, pause: randomDelay });
           if (result.ok) {

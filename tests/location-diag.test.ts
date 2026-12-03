@@ -3,21 +3,24 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'f
 import os from 'os';
 import path from 'path';
 import type { Page } from 'playwright';
-import { setSpanishLocation, saveLocationDiagnostic, type LocationStep } from '../src/scraper/location';
+import { setSpanishLocation, saveLocationDiagnostic, passInterstitial, type LocationStep } from '../src/scraper/location';
 
 const OPTS = { zip: '28001', ui: (ms: number) => ms * 2, pause: async () => {} };
 const MENU = '#nav-global-location-popover-link, #glow-ingress-block';
 const APPLY = '#GLUXZipUpdate input, #GLUXZipUpdate';
 
 /** Fake page whose action named `broken` rejects; records what was done and with which timeout. */
-function fakeFlowPage(broken?: string) {
+function fakeFlowPage(broken?: string, { inputPresent = false } = {}) {
   const calls: string[] = [];
   const act = async (what: string) => {
     calls.push(what);
     if (broken && what.startsWith(broken)) throw new Error(`boom ${broken}`);
   };
   const page = {
-    locator: (sel: string) => ({ first: () => ({ click: (o: { timeout: number }) => act(`click ${sel} ${o.timeout}`) }) }),
+    locator: (sel: string) => ({
+      count: async () => (sel === '#GLUXZipUpdateInput' && inputPresent ? 1 : 0),
+      first: () => ({ click: (o: { timeout: number; noWaitAfter?: boolean }) => act(`click ${sel} ${o.timeout}${o.noWaitAfter ? ' nowait' : ''}`) }),
+    }),
     waitForSelector: (sel: string) => act(`wait ${sel}`),
     fill: (sel: string, v: string) => act(`fill ${sel} ${v}`),
   } as unknown as Page;
@@ -29,7 +32,7 @@ describe('setSpanishLocation', () => {
     const { page, calls } = fakeFlowPage();
     expect(await setSpanishLocation(page, OPTS)).toEqual({ ok: true });
     expect(calls).toContain('fill #GLUXZipUpdateInput 28001');
-    expect(calls).toContain(`click ${MENU} 10000`);
+    expect(calls).toContain(`click ${MENU} 10000 nowait`);
     expect(calls).toContain(`click ${APPLY} 8000`);
   });
 
@@ -43,9 +46,45 @@ describe('setSpanishLocation', () => {
     expect(await setSpanishLocation(page, OPTS)).toEqual({ ok: false, step, error: `boom ${broken}` });
   });
 
+  it('carries on when the click times out but the postal-code box is already open (Pi 5 case)', async () => {
+    const { page, calls } = fakeFlowPage(`click ${MENU}`, { inputPresent: true });
+    expect(await setSpanishLocation(page, OPTS)).toEqual({ ok: true });
+    expect(calls).toContain('fill #GLUXZipUpdateInput 28001');
+  });
+
+  it('still fails when the click times out and the box is not there', async () => {
+    const { page } = fakeFlowPage(`click ${MENU}`, { inputPresent: false });
+    expect(await setSpanishLocation(page, OPTS)).toMatchObject({ ok: false, step: 'open_menu' });
+  });
+
   it('ignores a missing cookie banner and a missing confirm button', async () => {
     for (const optional of ['click #sp-cc-rejectall-link', 'click #GLUXConfirmClose']) {
       expect(await setSpanishLocation(fakeFlowPage(optional).page, OPTS)).toEqual({ ok: true });
+    }
+  });
+});
+
+describe('passInterstitial', () => {
+  const pageWith = (body: string | Error) => {
+    const clicks: string[] = [];
+    const page = {
+      textContent: async () => { if (body instanceof Error) throw body; return body; },
+      locator: (sel: string) => ({ first: () => ({ click: async (o: { timeout: number }) => { clicks.push(`${sel} ${o.timeout}`); } }) }),
+    } as unknown as Page;
+    return { page, clicks };
+  };
+
+  it('clicks through the "seguir comprando" page', async () => {
+    const { page, clicks } = pageWith('Haz clic en el botón de abajo para seguir comprando');
+    expect(await passInterstitial(page, async () => {})).toBe(true);
+    expect(clicks).toHaveLength(1);
+  });
+
+  it('does nothing on a normal page or when the body cannot be read', async () => {
+    for (const body of ['Amazon.es: compra online', new Error('closed')]) {
+      const { page, clicks } = pageWith(body);
+      expect(await passInterstitial(page, async () => {})).toBe(false);
+      expect(clicks).toHaveLength(0);
     }
   });
 });

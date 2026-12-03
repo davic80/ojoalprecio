@@ -278,10 +278,15 @@ async function scrapeWorker(slot: WorkerSlot, q: WorkQueue<DueRow>, alive: () =>
         if (e instanceof WrongLocationError) {
           cnt.wrongLoc++;
           if (cnt.wrongLoc === 3) {
-            await sendOpsAlert(`location-${exec.name}`, 'Amazon no respeta la ubicación en España', [
-              `${cnt.wrongLoc} páginas seguidas con ubicación distinta del CP ${process.env.AMAZON_ZIP || '28001'} (ejecutor: ${exec.name}).`,
+            const amazonError = e.message.startsWith('Amazon devuelve su página de error');
+            await sendOpsAlert(`location-${exec.name}`, amazonError ? 'Amazon devuelve su página de error' : 'Amazon no respeta la ubicación en España', [
+              amazonError
+                ? `${cnt.wrongLoc} páginas seguidas sin poder fijar el CP ${process.env.AMAZON_ZIP || '28001'} porque Amazon responde «Lo sentimos» (ejecutor: ${exec.name}).`
+                : `${cnt.wrongLoc} páginas seguidas con ubicación distinta del CP ${process.env.AMAZON_ZIP || '28001'} (ejecutor: ${exec.name}).`,
               `Detalle: ${e.message}`,
-              'Se reinicia el navegador y se vuelve a fijar el código postal.',
+              amazonError
+                ? 'No es un problema del código postal. Se deja de insistir unos minutos y se vuelve a intentar solo.'
+                : 'Se reinicia el navegador y se vuelve a fijar el código postal.',
             ]);
             if (exec.kind === 'local') restartBrowser();   // a remote service resets its own session on this error
             await sleep(30_000);

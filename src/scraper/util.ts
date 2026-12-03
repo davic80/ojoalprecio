@@ -36,6 +36,27 @@ export function isBlockPageTitle(title: string): boolean {
     .test(title.trim());
 }
 
+/**
+ * True when Amazon answers with its own error page ("Lo sentimos. Se ha producido un error…") instead of the home page.
+ * It has no navigation bar, so the delivery location cannot be set until it goes away (seen for up to 26 minutes).
+ */
+export function isAmazonErrorPageTitle(title: string): boolean {
+  return /^lo sentimos\.?$/i.test(title.trim());
+}
+
+/** A rest period measured against an injectable clock: `start` it, then ask how long is `remainingMs`. */
+export class Cooldown {
+  private until = 0;
+  start(ms: number, now = Date.now()): void { this.until = now + ms; }
+  remainingMs(now = Date.now()): number { return Math.max(0, this.until - now); }
+  /** True once, the first time it is asked after the rest has ended: lets the caller drop what it cached meanwhile. */
+  justEnded(now = Date.now()): boolean {
+    if (this.until === 0 || now < this.until) return false;
+    this.until = 0;
+    return true;
+  }
+}
+
 /** Extract the 10-char ASIN from any Amazon URL shape, or null if absent. */
 export function extractAsin(url: string): string | null {
   const patterns = [
