@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `robots.txt` asks Baidu (`Baiduspider`) not to crawl the site.
+
 ### Added
 - **Diagnostics when the Amazon postal code cannot be set.** Each failed attempt now logs which step broke (`open_menu`, `wait_input`, `fill_zip`, `apply_zip` or `verify`) and saves a report plus a screenshot: full Playwright error, delivery label, which elements were on the page, whether it had finished loading and what was covering the location link. Only the last 10 reports are kept, in `/tmp/ojoalprecio-diag` inside the container (`SCRAPER_DIAG_DIR` overrides it), so a redeploy that recreates the container removes them. Copy them out with `docker cp ojoalprecio-app:/tmp/ojoalprecio-diag .` (on a Pi, use its scraper container). How the postal code is set does not change; a failed attempt takes a few seconds longer while the report is written.
 

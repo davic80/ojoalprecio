@@ -50,6 +50,12 @@ router.get('/robots.txt', (_req: Request, res: Response) => {
     'Disallow: /auth/',
     'Disallow: /search',
     'Disallow: /account',
+    '',
+    // Baidu brings no visitors and its renderer keeps opening the live-update
+    // streams of the product pages. A crawler with its own group ignores `*`.
+    'User-agent: Baiduspider',
+    'Disallow: /',
+    '',
     `Sitemap: ${siteUrl}/sitemap.xml`,
     '',
   ].join('\n'));
